@@ -788,6 +788,42 @@ MCP friction (fxhoudinimcp):
 - Not changed: `unreal_capture` framing (cosmetic), 315 vs 319 instance count, octopus material, water edge
   strip (unexplained; recorded above).
 
+## 4p. Eroded terrain HDA -> UE 5.8 (2026-11-25, `HoudiniProjects/houdini_xsolla_training_session_01`)
+
+HDA `stefalcon::procedural_terrain` (`hda/procedural_terrain.hda`): heightfield -> 2x heightfield_noise ->
+heightfield_erode::3.0 -> blast scratch layers -> unreal_material. 82 parms on 5 tabs, all reach UE
+(`get_hda_parameters`). UE landscape matches Houdini (2016 m, z -110.3..170.7 m). UE level
+`/Game/Maps/Houdini_Xsolla_Training_Session_01`, actor `ProceduralTerrain`.
+
+**TODO (user request): automatic node-graph organisation.** The graphs the agent builds come out messy and
+the user had to ask for them to be made readable. What happened here:
+- Auto-layout is off (`FXHOUDINIMCP_AUTO_LAYOUT=0`, and the instructions say never move nodes), so
+  `tidy_network(layout=False)` only drew boxes around wherever nodes had landed. Boxes overlapped.
+- `build_network` placement of inserted nodes (`insert_after`) put them off the chain: the blast landed at
+  x=3.46 beside a column at x=1.36, and switch_detail sat above the noise it reads from.
+- The fix took 9 separate `set_node_position` calls (no batch), with a column picked by hand.
+- `capture_network_editor` returned an all-black PNG twice (GUI Houdini started by `start_houdini(gui=True)`),
+  so the result could not be checked by eye.
+Wanted: an "organise" mode that lays out only the nodes the agent created or moved (the user's hand-placed
+nodes stay put): main chain in one column top to bottom, side inputs (detail noise, erode branch of a switch)
+one column to the right, a gap between stages, then the `tidy_network` boxes fitted around them. It should run
+on its own at the end of a build (or from `tidy_network`), not only when asked. Also: `insert_after` should place
+the new node on the wire it splits; `set_node_positions` batch, or the layout makes it unnecessary; fix the
+black network-editor capture.
+
+Other findings:
+- UE heightfield size: `size = verts x spacing` (center sampling), giving exactly 1009^2. `(verts-1) x spacing`
+  gave 1008.
+- heightfield_erode's debris/sediment/flow/flowdir layers reach UE as unknown paint layers (5 HE warnings,
+  dropped). Blast them in the HDA unless a material uses them. Belongs in the `unreal_landscape` guide.
+- User report: "second erosion edit didn't update in UE". Not reproduced: sequential edits, and an edit sent
+  mid-cook (HE cancels and recooks), all matched Houdini. The user's log shows a cook that sat at erosion
+  frame 13/20 for 74 s until closing the Cook Log window cancelled it; that restart finished in 21 s.
+  `Houdini Engine Manager: Stopped processing after N s` is only the per-tick time budget
+  (`HoudiniEngineManager.cpp:288`), not an error. The get_piece / "Alpha" errors in the cook log come from
+  the stock nodes' internals and appear on good cooks too. Each erosion edit costs 20-27 s in HE, and the
+  old terrain stays visible meanwhile. Open: why that one cook stalled.
+
 ## 5. Session log
 
 - 2026-11-23: River/terrain built (`HoudiniProjects/river_test`). 4 `execute_python` fallbacks: curve stash
@@ -814,3 +850,5 @@ MCP friction (fxhoudinimcp):
   without a desktop.
 - 2026-11-25: stylized cliff HDA (`HoudiniProjects/stylized_cliff`), nodes-only, curve input tested. 6 items in 4n;
   top: no wait-until-ready / launch path, fresh session's $HIP is under $HFS, no project index or scaffold.
+- 2026-11-25 (training session 01): eroded terrain HDA, 82 parms, live in UE 5.8. 4p; top: automatic graph
+  organisation (user request), black network-editor capture, insert_after placement.

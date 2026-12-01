@@ -446,26 +446,51 @@ class HoudiniEngineTools(unreal.ToolsetDefinition):
 
     @toolset_registry.tool_call
     @staticmethod
-    def refine_hda(actor_label: str, disable_proxy: bool = True) -> str:
-        """Turns a Houdini asset's fast proxy meshes into real static meshes.
+    def refine_hda(actor_label: str, disable_proxy: bool = False) -> str:
+        """Turns a Houdini asset's fast proxy meshes into real static meshes, and saves them.
 
         Proxy meshes (Houdini Engine's preview output) carry no vertex colours,
-        collision or Nanite; a capture of a proxy looks unshaded. disable_proxy
-        keeps later recooks producing static meshes straight away.
+        collision or Nanite; a capture of a proxy looks unshaded.
+
+        NOT needed before saving or capturing: proxies render with their
+        materials, and on Ctrl+S Houdini Engine refines them itself and saves the
+        temp packages. Refining here into a temp package that already exists on
+        disk (after a rebuild or an editor restart) left the level unsavable in
+        UE 5.8 / HE 3.0: "Can't save ...umap: Illegal reference to private object:
+        'Package /Game/HoudiniEngine/Temp/...'" (the temp UPackage lost RF_Public;
+        SavePackage2.cpp ValidateIllegalReferences). Saving the temp package did
+        not clear it; giving the asset a fresh temporary cook folder and recooking
+        did (HoudiniPublicAPIAssetWrapper.set_temporary_cook_folder + recook).
+        The temp packages are still saved right after refining.
 
         Args:
             actor_label: Outliner label of the Houdini asset actor.
-            disable_proxy: Stop this asset from cooking to proxies from now on.
+            disable_proxy: Ask this asset to stop cooking to proxies. Leave it off:
+                with proxies, Houdini Engine refines and saves on every Ctrl+S.
 
         Returns:
-            JSON {refined, proxy_enabled}.
+            JSON {refined, proxy_enabled, temp_packages_saved}.
         """
         wrapper = _wrapper(actor_label)
         if disable_proxy:
             wrapper.set_proxy_mesh_enabled(False)
         refined = wrapper.refine_all_current_proxy_outputs(True)
+        dirty_temp = [
+            p
+            for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()
+            if "/HoudiniEngine/Temp/" in p.get_name()
+        ]
+        saved = (
+            unreal.EditorLoadingAndSavingUtils.save_packages(dirty_temp, True)
+            if dirty_temp
+            else True
+        )
         return json.dumps(
-            {"refined": str(refined), "proxy_enabled": wrapper.is_proxy_mesh_enabled()}
+            {
+                "refined": str(refined),
+                "proxy_enabled": wrapper.is_proxy_mesh_enabled(),
+                "temp_packages_saved": [p.get_name() for p in dirty_temp] if saved else [],
+            }
         )
 
     @toolset_registry.tool_call
